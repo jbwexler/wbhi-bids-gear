@@ -243,11 +243,31 @@ def check_bval_count(acq_df: pd.DataFrame) -> pd.DataFrame:
     return acq_df
 
 
-def check_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFrame:
-    """Removes subjects that have any ASL/perfusion, spectroscopy, CSF or phase-contrast
-    flow, QSM, SWI, TOF angio, neuromelanin or physio acquisitions, which aren't
-    supported yet, or any acquisitions without an acquisition time. Logs the number of
-    subjects skipped for each combination of reasons, with up to max_examples
+def _log_reasons(acq_df: pd.DataFrame, masks: dict, msg: str, max_examples: int):
+    """Logs msg with the number of subjects for each combination of reasons in masks
+    (reason -> boolean mask over acq_df), with up to max_examples examples."""
+    flagged_df = acq_df[pd.concat(masks, axis=1).any(axis=1)]
+    if flagged_df.empty:
+        return
+    reasons = {}
+    for subject, group in flagged_df.groupby("subject.label"):
+        reason = ", ".join(t for t, mask in masks.items() if mask[group.index].any())
+        example = "%s/%s" % (subject, group["acquisition.label"].iloc[0])
+        reasons.setdefault(reason, []).append(example)
+    width = max(map(len, reasons))
+    rows = [
+        "%5d  %s  e.g. %s"
+        % (len(subs), reason.ljust(width), ", ".join(subs[:max_examples]))
+        for reason, subs in sorted(reasons.items(), key=lambda x: -len(x[1]))
+    ]
+    log.warning(msg % (flagged_df["subject.label"].nunique(), "\n".join(rows)))
+
+
+def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFrame:
+    """Adds _ignore-BIDS to ASL/perfusion, spectroscopy, CSF or phase-contrast flow,
+    QSM, SWI, TOF angio and neuromelanin acquisitions, which aren't supported yet, and
+    removes subjects with any other acquisitions without an acquisition time. Logs the
+    number of subjects for each combination of reasons, with up to max_examples
     examples."""
     acq_df = acq_df.copy()
 
@@ -261,6 +281,7 @@ def check_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFra
     def label_has(pattern):
         return acq_df["acquisition.label"].str.contains(pattern, case=False, na=False)
 
+    is_kept = ~acq_df["reproin"].str.endswith("_ignore-BIDS", na=False)
     unsupported = {
         "ASL/perfusion": acq_df["reproin"].str.startswith("asl", na=False),
         "spectroscopy": has_class("Intent", "Spectroscopy"),
@@ -270,33 +291,27 @@ def check_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFra
         "SWI": has_class("Features", "SWI"),
         "TOF angio": label_has(r"(?:^|[_\s-])tof(?:[_\s-]|$)"),
         "neuromelanin": label_has("neuromelanin|t1_tse_lc"),
-        "physio": label_has(r"physiolog|_pmu(?:_\d+)?$"),
-        "no acquisition time": acq_df["acq_datetime"].isna()
-        & ~acq_df["reproin"].str.endswith("_ignore-BIDS", na=False),
     }
-    is_unsupported = pd.concat(unsupported, axis=1).any(axis=1).astype(bool)
-    unsupported_df = acq_df[is_unsupported]
+    unsupported = {t: mask & is_kept for t, mask in unsupported.items()}
+    _log_reasons(
+        acq_df,
+        unsupported,
+        "%d subjects have unsupported acquisitions, which will be ignored:\n%s",
+        max_examples,
+    )
+    is_unsupported = pd.concat(unsupported, axis=1).any(axis=1)
+    acq_df.loc[is_unsupported, "reproin"] += "_ignore-BIDS"
 
-    if not unsupported_df.empty:
-        reasons = {}
-        for subject, group in unsupported_df.groupby("subject.label"):
-            reason = ", ".join(
-                t for t, mask in unsupported.items() if mask[group.index].any()
-            )
-            example = "%s/%s" % (subject, group["acquisition.label"].iloc[0])
-            reasons.setdefault(reason, []).append(example)
-        width = max(map(len, reasons))
-        rows = [
-            "%5d  %s  e.g. %s"
-            % (len(subs), reason.ljust(width), ", ".join(subs[:max_examples]))
-            for reason, subs in sorted(reasons.items(), key=lambda x: -len(x[1]))
-        ]
-        log.warning(
-            "%d subjects have unsupported acquisitions and will be skipped:\n%s"
-            % (unsupported_df["subject.label"].nunique(), "\n".join(rows))
-        )
-
-    return acq_df[~acq_df["subject.label"].isin(unsupported_df["subject.label"])]
+    no_time = acq_df["acq_datetime"].isna() & is_kept & ~is_unsupported
+    _log_reasons(
+        acq_df,
+        {"no acquisition time": no_time},
+        "%d subjects have acquisitions without an acquisition time and will be "
+        "skipped:\n%s",
+        max_examples,
+    )
+    no_time_subjects = acq_df.loc[no_time, "subject.label"]
+    return acq_df[~acq_df["subject.label"].isin(no_time_subjects)]
 
 
 def check_anat_presence(file_df: pd.DataFrame) -> pd.DataFrame:
@@ -340,9 +355,8 @@ def reproin_filter(row: pd.Series) -> str:
     label_ignore = label + "_ignore-BIDS"
     # Phase images of complex-valued BOLD (e.g. for NORDIC); only magnitude is used
     is_phase = isinstance(row.get("ImageType"), list) and "P" in row["ImageType"]
-    # Physio series are blocked in check_unsupported; ignored here so they don't get a
-    # func/fmap/dwi label. _RR series are non-normalized duplicates of the series
-    # acquired at the same time
+    # Physio series aren't supported yet. _RR series are non-normalized duplicates of
+    # the series acquired at the same time
     if (
         label_re in IGNORE_SCANS
         or "t1_tse_lc" in label_lower

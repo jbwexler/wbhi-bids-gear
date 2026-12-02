@@ -14,7 +14,7 @@ from utils.reproin import (
     check_nifti_presence,
     check_nifti_count,
     check_bval_count,
-    check_unsupported,
+    ignore_unsupported,
     check_anat_presence,
     reproin_filter,
     add_sbref,
@@ -51,7 +51,8 @@ def get_subjects(project: ProjectOutput) -> pd.DataFrame:
 
     # wbhi-redcap tags sessions once it has verified the deid copy is complete. Unverified
     # sessions are skipped, since renaming or moving them would make it copy them again.
-    file_df = file_df[file_df["session.tags"].apply(lambda x: "deid-verified" in x)]
+    if not file_df.empty:
+        file_df = file_df[file_df["session.tags"].apply(lambda x: "deid-verified" in x)]
     if file_df.empty:
         log.info("No subjects were found in %s project." % project.label)
         sys.exit(0)
@@ -214,9 +215,9 @@ def classify(file_df: pd.DataFrame) -> pd.DataFrame:
         .reset_index(drop=True)
     )
 
+    acq_df = ignore_unsupported(acq_df)
     acq_df = check_nifti_presence(acq_df)
     acq_df = check_pydeface(acq_df)
-    acq_df = check_unsupported(acq_df)
     acq_df = check_anat_presence(acq_df)
 
     if acq_df.empty:
