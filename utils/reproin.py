@@ -264,8 +264,9 @@ def _log_reasons(acq_df: pd.DataFrame, masks: dict, msg: str, max_examples: int)
 
 
 def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFrame:
-    """Adds _ignore-BIDS to ASL/perfusion, spectroscopy, CSF or phase-contrast flow,
-    QSM, SWI, TOF angio and neuromelanin acquisitions, which aren't supported yet, and
+    """Adds _ignore-BIDS to derived acquisitions (DERIVED in ImageType) and to
+    ASL/perfusion, spectroscopy, CSF or phase-contrast flow, QSM, SWI, TOF angio and
+    neuromelanin acquisitions, which aren't supported yet, and
     removes subjects with any other acquisitions without an acquisition time. Logs the
     number of subjects for each combination of reasons, with up to max_examples
     examples."""
@@ -283,6 +284,9 @@ def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFr
 
     is_kept = ~acq_df["reproin"].str.endswith("_ignore-BIDS", na=False)
     unsupported = {
+        "derived": acq_df["ImageType"].apply(
+            lambda x: isinstance(x, list) and "DERIVED" in x
+        ),
         "ASL/perfusion": acq_df["reproin"].str.startswith("asl", na=False),
         "spectroscopy": has_class("Intent", "Spectroscopy"),
         "CSF flow": acq_df["acquisition.label"].str.startswith("csf_flow", na=False),
@@ -296,7 +300,8 @@ def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFr
     _log_reasons(
         acq_df,
         unsupported,
-        "%d subjects have unsupported acquisitions, which will be ignored:\n%s",
+        "%d subjects have derived or unsupported acquisitions, which will be "
+        "ignored:\n%s",
         max_examples,
     )
     is_unsupported = pd.concat(unsupported, axis=1).any(axis=1)
@@ -907,7 +912,6 @@ def add_rec(df: pd.DataFrame) -> pd.DataFrame:
         reproin = group["reproin"].iloc[0]
 
         rec_type_dict = {
-            "derived": {"DERIVED"},
             "norm": {"NORM"},
             "dis": {"DIS3D", "DIS2D"},
         }
@@ -924,18 +928,6 @@ def add_rec(df: pd.DataFrame) -> pd.DataFrame:
 
         ignore = pd.Series(False, index=group.index)
 
-        if group["derived"].any():
-            if not reproin.startswith("anat-T1w"):
-                err_msg = "Subject %s's %s group contains DERIVED but is not T1w" % (
-                    subject,
-                    reproin,
-                )
-                log.error(err_msg)
-                df.loc[df["acquisition.id"].isin(group["acquisition.id"]), "error"] = (
-                    err_msg
-                )
-
-            ignore |= group["derived"]
         if group["norm"].any():
             ignore |= ~group["norm"]
         if group["dis"].any():
