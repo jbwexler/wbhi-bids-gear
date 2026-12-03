@@ -485,7 +485,7 @@ def _reproin_filter(row: pd.Series) -> str:
                 if "T1" in measurement:
                     return t1w
                 elif "T2" in measurement:
-                    if "hippocampus" in label_lower:
+                    if "hipp" in label_lower:
                         return "anat-T2w_acq-hippocampus"
                     else:
                         return "anat-T2w"
