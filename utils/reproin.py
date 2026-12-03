@@ -494,6 +494,10 @@ def _reproin_filter(row: pd.Series) -> str:
                         return "anat-T2w"
                 elif "Diffusion" in measurement:
                     if not label_re.endswith(DWI_SUFFIXES_IGNORE):
+                        # Siemens' clinical 12-direction DTI, told apart from
+                        # research DWI in the same session
+                        if "mddw_12" in label_lower:
+                            return _add_dir("dwi_acq-12dir", label)
                         return _add_dir("dwi", label)
         elif (
             intent
