@@ -364,6 +364,10 @@ def reproin_filter(row: pd.Series) -> str:
     label_ignore = label + "_ignore-BIDS"
     # Phase images of complex-valued BOLD (e.g. for NORDIC); only magnitude is used
     is_phase = isinstance(row.get("ImageType"), list) and "P" in row["ImageType"]
+    # 2D T1ws (e.g. t1_fld2d) are told apart from the 3D T1w (MPRAGE)
+    features = row["file.classification.Features"]
+    is_2d = isinstance(features, list) and "2D" in features
+    t1w = "anat-T1w_acq-2D" if is_2d else "anat-T1w"
     # Physio series aren't supported yet. _RR series are non-normalized duplicates of
     # the series acquired at the same time
     if (
@@ -436,11 +440,10 @@ def reproin_filter(row: pd.Series) -> str:
                 new_label += "_acq-" + acq
         if validator["datatype"] in ("func", "dwi", "fmap"):
             new_label = _add_dir(new_label, label)
-        return new_label
+        return t1w if new_label == "anat-T1w" else new_label
     else:
         measurement = row["file.classification.Measurement"]
         intent = row["file.classification.Intent"]
-        features = row["file.classification.Features"]
 
         if label_lower.startswith("gobrain_"):
             return label_ignore
@@ -462,7 +465,7 @@ def reproin_filter(row: pd.Series) -> str:
                 return "anat-FLAIR"
             elif measurement:
                 if "T1" in measurement:
-                    return "anat-T1w"
+                    return t1w
                 elif "T2" in measurement:
                     if "hippocampus" in label_lower:
                         return "anat-T2w_acq-hippocampus"
