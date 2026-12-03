@@ -288,7 +288,10 @@ def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFr
     is_kept = ~acq_df["reproin"].str.endswith("_ignore-BIDS", na=False)
     unsupported = {
         "derived": has_image_type("DERIVED"),
-        "ASL/perfusion": acq_df["reproin"].str.startswith("asl", na=False),
+        # PERFUSION in ImageType catches DSC series, e.g. GOBRAIN hemo, even when a site
+        # labeled them anat
+        "ASL/perfusion": acq_df["reproin"].str.startswith("asl", na=False)
+        | has_image_type("PERFUSION"),
         "spectroscopy": has_class("Intent", "Spectroscopy"),
         # Retrospectively gated, e.g. csf_flow, OSPCMRI and PC_flow series
         "phase-contrast flow": has_image_type("RETRO"),
