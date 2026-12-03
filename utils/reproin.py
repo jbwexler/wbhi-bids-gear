@@ -300,6 +300,9 @@ def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFr
         "SWI": has_class("Features", "SWI"),
         "TOF angio": label_has(r"(?:^|[_\s-])tof(?:[_\s-]|$)"),
         "neuromelanin": label_has("neuromelanin|t1_tse_lc"),
+        # TODO: decide whether to bidsify these CSF-flow task BOLD runs, which are
+        # labeled rsfMRI
+        "breathhold/hypercapnia BOLD (revisit)": label_has("breathhold|hypercapnia"),
     }
     unsupported = {t: mask & is_kept for t, mask in unsupported.items()}
     _log_reasons(
