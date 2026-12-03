@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 
 _NIFTI_DERIV_RE = re.compile(r"(?:_ph|_e[2-9]|_imaginary|_real|_magnitude[2-9])\.nii")
 _NIFTI_ECHO_RE = re.compile(r"_e\d+\.nii")
+_MSV_RE = re.compile(r"(?i)msv(\d+)")
 _DIR_RE = re.compile(r"(?i)(?<![A-Za-z])(AP|PA|LR|RL)(?![A-Za-z])")
 
 # Shape of each dict in acq_df["nifti_files"]; keys = file_df columns, values = dict keys
@@ -354,6 +355,20 @@ def _add_dir(reproin: str, label: str) -> str:
 
 
 def reproin_filter(row: pd.Series) -> str:
+    """Returns the acquisition's reproin label. Anat scans from versioned protocols,
+    e.g. "Sagittal 3D FLAIR (MSV22)", get acq-msv<NN> to tell them apart from the
+    site's own scans of the same type."""
+    reproin = _reproin_filter(row)
+    label = row["file.info.SeriesDescription"]
+    if not isinstance(label, str):
+        label = row["acquisition.label"]
+    msv = _MSV_RE.search(label)
+    if msv and reproin.startswith("anat-") and "_acq-" not in reproin:
+        reproin += "_acq-msv" + msv[1]
+    return reproin
+
+
+def _reproin_filter(row: pd.Series) -> str:
     label = row["file.info.SeriesDescription"]
     if not isinstance(label, str):
         label = row["acquisition.label"]
@@ -382,9 +397,6 @@ def reproin_filter(row: pd.Series) -> str:
         return label_ignore
     if "highreshippocampus" in label_lower:
         return "anat-T2w_acq-hippocampus"
-    # Some sessions also have a site 3D FLAIR, so the MSV22 protocol's is told apart
-    if "flair" in label_lower and "msv22" in label_lower:
-        return "anat-FLAIR_acq-msv22"
     # UCSF resting-state BOLD; the _PA series is a single reverse-PE volume
     if label_re == "cmrr_bold_2.2mm_mb6":
         return "func_task-rest_dir-AP"
@@ -464,7 +476,10 @@ def reproin_filter(row: pd.Series) -> str:
         elif measurement and "Perfusion" in measurement:
             return "asl"
         elif intent and "Structural" in intent:
-            if features and "FLAIR" in features:
+            # Some FLAIRs (e.g. CLARiTI's) are classified as T2 without the FLAIR feature
+            if (features and "FLAIR" in features) or re.search(
+                "flair|dark-fluid", label_lower
+            ):
                 return "anat-FLAIR"
             elif measurement:
                 if "T1" in measurement:
