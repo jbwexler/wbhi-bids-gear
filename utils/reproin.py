@@ -265,8 +265,8 @@ def _log_reasons(acq_df: pd.DataFrame, masks: dict, msg: str, max_examples: int)
 
 def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFrame:
     """Adds _ignore-BIDS to derived acquisitions (DERIVED in ImageType) and to
-    ASL/perfusion, spectroscopy, CSF or phase-contrast flow, QSM, SWI, TOF angio and
-    neuromelanin acquisitions, which aren't supported yet, and
+    ASL/perfusion, spectroscopy, phase-contrast flow (RETRO in ImageType), QSM, SWI,
+    TOF angio and neuromelanin acquisitions, which aren't supported yet, and
     removes subjects with any other acquisitions without an acquisition time. Logs the
     number of subjects for each combination of reasons, with up to max_examples
     examples."""
@@ -279,18 +279,19 @@ def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFr
             .astype(bool)
         )
 
+    def has_image_type(value):
+        return acq_df["ImageType"].apply(lambda x: isinstance(x, list) and value in x)
+
     def label_has(pattern):
         return acq_df["acquisition.label"].str.contains(pattern, case=False, na=False)
 
     is_kept = ~acq_df["reproin"].str.endswith("_ignore-BIDS", na=False)
     unsupported = {
-        "derived": acq_df["ImageType"].apply(
-            lambda x: isinstance(x, list) and "DERIVED" in x
-        ),
+        "derived": has_image_type("DERIVED"),
         "ASL/perfusion": acq_df["reproin"].str.startswith("asl", na=False),
         "spectroscopy": has_class("Intent", "Spectroscopy"),
-        "CSF flow": acq_df["acquisition.label"].str.startswith("csf_flow", na=False),
-        "phase-contrast flow": label_has("ospcmri"),
+        # Retrospectively gated, e.g. csf_flow, OSPCMRI and PC_flow series
+        "phase-contrast flow": has_image_type("RETRO"),
         "QSM": has_class("Intent", "QSM"),
         "SWI": has_class("Features", "SWI"),
         "TOF angio": label_has(r"(?:^|[_\s-])tof(?:[_\s-]|$)"),
