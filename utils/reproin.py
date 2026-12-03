@@ -416,7 +416,8 @@ def reproin_filter(row: pd.Series) -> str:
 
         new_label = validator["datatype"]
         if validator.get("datatype_suffix") and validator["datatype_suffix"] != "None":
-            suffix = validator["datatype_suffix"]
+            # Drop scanner-appended words, e.g. "anat-T1w RMS"
+            suffix = validator["datatype_suffix"].partition(" ")[0]
             suffix = ANAT_SUFFIX_CASE.get(suffix, suffix)
             new_label += "-" + suffix
         if validator.get("task") and validator["task"] != "None":
@@ -918,17 +919,20 @@ def add_rec(df: pd.DataFrame) -> pd.DataFrame:
         rec_type_dict = {
             "norm": {"NORM"},
             "dis": {"DIS3D", "DIS2D"},
+            "rms": {"MEAN"},
         }
         for label, keywords in rec_type_dict.items():
             group[label] = group["ImageType"].apply(
                 lambda x: isinstance(x, list) and bool(keywords & set(x))
             )
-        memprage_type_dict = {
-            "memprage": "memprage|mpr",
-            "rms": "rms",
-        }
-        for label, regex in memprage_type_dict.items():
-            group[label] = group["acquisition.label"].str.contains(regex, case=False)
+        # MEMPRAGE: a T1 RMS combine (MEAN) replaces its echo acquisitions
+        is_t1 = group["file.classification.Measurement"].apply(
+            lambda x: isinstance(x, list) and "T1" in x
+        )
+        names = group["nifti_files"].apply(lambda files: [f["name"] for f in files])
+        is_echoes = names.apply(
+            lambda n: len(n) > 1 and all(_NIFTI_ECHO_RE.search(x) for x in n)
+        )
 
         ignore = pd.Series(False, index=group.index)
 
@@ -945,8 +949,8 @@ def add_rec(df: pd.DataFrame) -> pd.DataFrame:
                     err_msg
                 )
             ignore |= ~group["dis"]
-        if (group["memprage"] & group["rms"]).any():
-            ignore |= group["memprage"] & ~group["rms"]
+        if (is_t1 & group["rms"]).any():
+            ignore |= is_echoes
 
         ignore_ids = group.loc[ignore, "acquisition.id"]
         df.loc[df["acquisition.id"].isin(ignore_ids), "reproin"] += "_ignore-BIDS"
