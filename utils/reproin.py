@@ -368,6 +368,9 @@ def reproin_filter(row: pd.Series) -> str:
     features = row["file.classification.Features"]
     is_2d = isinstance(features, list) and "2D" in features
     t1w = "anat-T1w_acq-2D" if is_2d else "anat-T1w"
+    # Faster, angled copy of a site's mprage_sag_NS_g2
+    if "mprage_sag_ns_g3_perp" in label_lower:
+        t1w = "anat-T1w_acq-g3perp"
     # Physio series aren't supported yet. _RR series are non-normalized duplicates of
     # the series acquired at the same time
     if (
