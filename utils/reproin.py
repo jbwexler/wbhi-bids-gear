@@ -375,6 +375,9 @@ def reproin_filter(row: pd.Series) -> str:
         return label_ignore
     if "highreshippocampus" in label_lower:
         return "anat-T2w_acq-hippocampus"
+    # Some sessions also have a site 3D FLAIR, so the MSV22 protocol's is told apart
+    if "flair" in label_lower and "msv22" in label_lower:
+        return "anat-FLAIR_acq-msv22"
     # UCSF resting-state BOLD; the _PA series is a single reverse-PE volume
     if label_re == "cmrr_bold_2.2mm_mb6":
         return "func_task-rest_dir-AP"
