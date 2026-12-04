@@ -473,8 +473,9 @@ def _reproin_filter(row: pd.Series) -> str:
             return label_ignore
         elif label_lower.startswith(("se_distortion", "abcd_topup")):
             return _add_dir("fmap", label)
-        # Short reverse-PE DWI series used for distortion correction
-        elif "short_fm" in label_lower:
+        # Short reverse-PE DWI series used for distortion correction, e.g. CLARiTI's
+        # single-b0 _pa
+        elif "short_fm" in label_lower or re.search(r"multishell.*_pa$", label_re):
             return _add_dir("fmap", label)
         elif measurement and "Perfusion" in measurement:
             return "asl"
@@ -699,9 +700,11 @@ def get_case_four(group: pd.DataFrame(), fmap_file_types: dict, subject: str):
         non_phase = fmap_file_types["fmri"]
         group["fmap_acq"] = "bold"
 
-    non_phase["direction"] = non_phase["file.info.SeriesDescription"].str.extract(
-        r".*(LR|RL|AP|PA)(?=[^a-zA-Z0-9]|$)"
-    )[0]
+    non_phase["direction"] = (
+        non_phase["file.info.SeriesDescription"]
+        .str.extract(r"(?i).*(LR|RL|AP|PA)(?=[^a-zA-Z0-9]|$)")[0]
+        .str.upper()
+    )
 
     if non_phase["direction"].isnull().any():
         err_msg = "Subject %s has acquisition with 2 epis but no direction." % subject
