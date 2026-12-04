@@ -498,6 +498,11 @@ def _reproin_filter(row: pd.Series) -> str:
                         # research DWI in the same session
                         if "mddw_12" in label_lower:
                             return _add_dir("dwi_acq-12dir", label)
+                        # CLARiTI's full multi-shell scan and its shorter
+                        # reverse-PE half
+                        part = re.search(r"multishell.*_(full|half)(_|$)", label_lower)
+                        if part:
+                            return _add_dir("dwi_acq-" + part[1], label)
                         return _add_dir("dwi", label)
         elif (
             intent
