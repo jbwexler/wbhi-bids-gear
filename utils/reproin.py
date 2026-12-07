@@ -397,6 +397,9 @@ def _reproin_filter(row: pd.Series) -> str:
     # Faster, angled copy of a site's mprage_sag_NS_g2
     if "mprage_sag_ns_g3_perp" in label_lower:
         t1w = "anat-T1w_acq-g3perp"
+    # Longer-TI variant of the usual T1w_MPR_vNav_4e (TI 0.831 s)
+    elif "t1w_mpr_vnav_4e" in label_lower and row["file.info.InversionTime"] == 1:
+        t1w = "anat-T1w_acq-TI1000"
     # 3D T1ws with an axial slab are told apart from the usual sagittal ones
     elif not is_2d and _is_axial(row["file.info.ImageOrientationPatientDICOM"]):
         t1w = "anat-T1w_acq-axial"
@@ -417,11 +420,18 @@ def _reproin_filter(row: pd.Series) -> str:
     if label_re == "cmrr_bold_2.2mm_mb6_sbref":
         return "sbref"
 
+    # Protocol-comparison sessions tag series with the protocol's site, e.g.
+    # func-bold_resting_dir-AP_washU, which becomes the acq label
+    site = re.search(r"_(washU|ucsb)(?=_sbref$|$)", label, re.I)
+    if site:
+        label = label[: site.start()] + label[site.end() :]
     try:
         # '-run-' isn't valid reproin; heudiconv would fold it into the previous entity
         validator = parse_series_spec(label.replace("-run-", "_run-"))
     except IndexError:
         validator = {}
+    if validator and site:
+        validator["acq"] = site[1]
     if (
         validator
         and validator["datatype"] == "anat"
