@@ -530,6 +530,8 @@ def _reproin_filter(row: pd.Series) -> str:
             intent
             and "Functional" in intent
             and not is_phase
+            # CMRR spin-echo EPI is a distortion fieldmap, not BOLD
+            and not str(row["file.info.PulseSequenceDetails"]).endswith("mbep2d_se")
             and label_lower
             and ("rest" in label_lower or "rsfmri" in label_lower)
         ):

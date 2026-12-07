@@ -28,6 +28,7 @@ DATAVIEW_COLUMNS = {
     "file.info.SequenceVariant": str,
     "file.info.SequenceName": str,
     "file.info.PulseSequenceName": str,
+    "file.info.PulseSequenceDetails": str,
     "file.info.SliceThickness": float,
     "file.info.EchoTime": float,
     "file.info.RepetitionTime": float,
