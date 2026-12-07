@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 import re
+import numpy as np
 import pandas as pd
 from heudiconv.heuristics.reproin import parse_series_spec
 import logging
@@ -371,6 +372,13 @@ def reproin_filter(row: pd.Series) -> str:
     return reproin
 
 
+def _is_axial(iop) -> bool:
+    """Whether the slices (from DICOM ImageOrientationPatient) are closest to axial"""
+    if not isinstance(iop, list) or len(iop) != 6:
+        return False
+    return np.abs(np.cross(iop[:3], iop[3:])).argmax() == 2
+
+
 def _reproin_filter(row: pd.Series) -> str:
     label = row["file.info.SeriesDescription"]
     if not isinstance(label, str):
@@ -389,6 +397,9 @@ def _reproin_filter(row: pd.Series) -> str:
     # Faster, angled copy of a site's mprage_sag_NS_g2
     if "mprage_sag_ns_g3_perp" in label_lower:
         t1w = "anat-T1w_acq-g3perp"
+    # 3D T1ws with an axial slab are told apart from the usual sagittal ones
+    elif not is_2d and _is_axial(row["file.info.ImageOrientationPatientDICOM"]):
+        t1w = "anat-T1w_acq-axial"
     # Physio series aren't supported yet. _RR series are non-normalized duplicates of
     # the series acquired at the same time
     if (
