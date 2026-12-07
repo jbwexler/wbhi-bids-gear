@@ -956,7 +956,11 @@ def add_fmap(df: pd.DataFrame()):
 
 def add_rec(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    rec_df = df[df["reproin"].str.startswith(("anat", "asl"))]
+    # SBRefs are excluded since they're paired with their DWI by add_sbref
+    rec_df = df[
+        df["reproin"].str.startswith(("anat", "asl", "dwi"))
+        & ~df["file.info.SeriesDescription"].str.contains("sbref", case=False, na=False)
+    ]
 
     if rec_df.empty:
         return df
