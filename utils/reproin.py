@@ -524,6 +524,10 @@ def _reproin_filter(row: pd.Series) -> str:
                         part = re.search(r"multishell.*_(full|half)(_|$)", label_lower)
                         if part:
                             return _add_dir("dwi_acq-" + part[1], label)
+                        # Multi-shell protocol acquired one shell per series
+                        shell = re.search(r"dti_2mm_m3p2_b(\d+)", label_lower)
+                        if shell:
+                            return _add_dir("dwi_acq-b" + shell[1], label)
                         return _add_dir("dwi", label)
         elif (
             intent
