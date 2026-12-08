@@ -272,7 +272,6 @@ def unique_ignore_label(label: str, taken: set) -> str:
 
 def add_reproin(file_df: pd.DataFrame) -> pd.DataFrame:
     file_df = file_df.copy()
-    breakpoint()
 
     file_df = (
         file_df.groupby("session.id")[file_df.columns]
