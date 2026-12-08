@@ -731,6 +731,19 @@ def get_case_four(group: pd.DataFrame(), fmap_file_types: dict, subject: str):
         .str.extract(r"(?i).*(LR|RL|AP|PA)(?=[^a-zA-Z0-9]|$)")[0]
         .str.upper()
     )
+    # A pair whose labels name only one direction (e.g. cmrr_mbep2d_se and
+    # cmrr_mbep2d_se_PA) gives the other the opposite one, if their PE is reversed
+    pe = non_phase["file.info.PhaseEncodingDirection"]
+    if (
+        len(non_phase) == 2
+        and non_phase["direction"].count() == 1
+        and pe.notna().all()
+        and pe.nunique() == 2
+        and pe.str.rstrip("-").nunique() == 1
+    ):
+        opposite = {"AP": "PA", "PA": "AP", "LR": "RL", "RL": "LR"}
+        known = non_phase["direction"].dropna().iloc[0]
+        non_phase["direction"] = non_phase["direction"].fillna(opposite[known])
 
     if non_phase["direction"].isnull().any():
         err_msg = "Subject %s has acquisition with 2 epis but no direction." % subject
