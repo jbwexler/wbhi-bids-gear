@@ -824,8 +824,15 @@ def add_fmap(df: pd.DataFrame()):
     fmap_df["file.name"] = fmap_df["nifti_files"].str["name"]
     fmap_df["magnitude_type"] = fmap_df["nifti_files"].str["magnitude_type"]
 
-    # Group acquisitions by timestamp
-    fmap_df = timestamp_group(fmap_df, FMAP_DELTA)
+    # Group acquisitions by timestamp, keeping diffusion b0 fieldmaps apart from
+    # e.g. a GRE fieldmap acquired right after them
+    is_dwi = fmap_df["fmap_file_type"] == "diffusion"
+    fmap_df = pd.concat(
+        timestamp_group(g, FMAP_DELTA) for _, g in fmap_df.groupby(is_dwi)
+    ).sort_values("acq_datetime")
+    fmap_df["group"] = fmap_df["group"].astype(str) + is_dwi.map(
+        {True: "_dwi", False: ""}
+    )
     fmap_df["fmap_acq"] = None
     fmap_df["is_gre"] = False
 
