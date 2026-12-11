@@ -378,6 +378,13 @@ def _is_axial(iop) -> bool:
     return np.abs(np.cross(iop[:3], iop[3:])).argmax() == 2
 
 
+def _add_2d(label: str, is_2d: bool) -> str:
+    # 2D T2ws and FLAIRs, like 2D T1ws, are told apart from 3D ones
+    if is_2d and label in ("anat-T2w", "anat-FLAIR"):
+        return label + "_acq-2D"
+    return label
+
+
 def _reproin_filter(row: pd.Series) -> str:
     label = row["file.info.SeriesDescription"]
     if not isinstance(label, str):
@@ -407,6 +414,8 @@ def _reproin_filter(row: pd.Series) -> str:
     if (
         label_re in IGNORE_SCANS
         or "t1_tse_lc" in label_lower
+        # Sagittal HASTE localizer
+        or "haste_sag_loc" in label_lower
         or label_re.endswith(("physiolog", "_pmu"))
         or re.search(r"_rr(_sbref)?$", label_re)
     ):
@@ -473,19 +482,26 @@ def _reproin_filter(row: pd.Series) -> str:
             # acq-hippocampus elsewhere
             if acq.lower() == "adni3hippocampus":
                 acq = "hippocampus"
+            # GOBRAIN's 2D T1 (labeled T1s), T2 and dark-fluid T2 (a FLAIR) get acq-2D
+            # below like other 2D anats
+            if acq.lower().startswith("gobrain"):
+                if "darkfluid" in acq.lower():
+                    new_label = "anat-FLAIR"
+                elif new_label == "anat-T1s":
+                    new_label = "anat-T1w"
             # Vendor name some sites put in fieldmap labels; it doesn't distinguish anything
-            if acq.lower() != "siemens":
+            elif acq.lower() != "siemens":
                 new_label += "_acq-" + acq
         if validator["datatype"] in ("func", "dwi", "fmap"):
             new_label = _add_dir(new_label, label)
-        return t1w if new_label == "anat-T1w" else new_label
+        if new_label == "anat-T1w":
+            return t1w
+        return _add_2d(new_label, is_2d)
     else:
         measurement = row["file.classification.Measurement"]
         intent = row["file.classification.Intent"]
 
-        if label_lower.startswith("gobrain_"):
-            return label_ignore
-        elif label_re.endswith(
+        if label_re.endswith(
             ("setter", "tensor", "tensor_b0", "neuromelanin")
         ):
             return label_ignore
@@ -504,7 +520,7 @@ def _reproin_filter(row: pd.Series) -> str:
             if (features and "FLAIR" in features) or re.search(
                 "flair|dark-fluid", label_lower
             ):
-                return "anat-FLAIR"
+                return _add_2d("anat-FLAIR", is_2d)
             elif measurement:
                 if "T1" in measurement:
                     return t1w
@@ -512,7 +528,7 @@ def _reproin_filter(row: pd.Series) -> str:
                     if "hipp" in label_lower:
                         return "anat-T2w_acq-hippocampus"
                     else:
-                        return "anat-T2w"
+                        return _add_2d("anat-T2w", is_2d)
                 elif "Diffusion" in measurement:
                     if not label_re.endswith(DWI_SUFFIXES_IGNORE):
                         # Siemens' clinical 12-direction DTI, told apart from
