@@ -416,6 +416,8 @@ def _reproin_filter(row: pd.Series) -> str:
         or "t1_tse_lc" in label_lower
         # Sagittal HASTE localizer
         or "haste_sag_loc" in label_lower
+        # ASL isn't supported yet, so neither are its M0s and spin-echo fieldmaps
+        or "pcasl" in label_lower
         or label_re.endswith(("physiolog", "_pmu"))
         or re.search(r"_rr(_sbref)?$", label_re)
     ):
