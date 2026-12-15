@@ -527,7 +527,8 @@ def _reproin_filter(row: pd.Series) -> str:
                 if "T1" in measurement:
                     return t1w
                 elif "T2" in measurement:
-                    if "hipp" in label_lower:
+                    # e.g. T2_Hires_hpc_coronal_perp
+                    if "hipp" in label_lower or re.search(r"(^|_)hpc(_|$)", label_lower):
                         return "anat-T2w_acq-hippocampus"
                     else:
                         return _add_2d("anat-T2w", is_2d)
