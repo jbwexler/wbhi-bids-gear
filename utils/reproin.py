@@ -474,7 +474,7 @@ def _reproin_filter(row: pd.Series) -> str:
         if validator.get("datatype_suffix") and validator["datatype_suffix"] != "None":
             # Drop scanner-appended words, e.g. "anat-T1w RMS"
             suffix = validator["datatype_suffix"].partition(" ")[0]
-            suffix = ANAT_SUFFIX_CASE.get(suffix, suffix)
+            suffix = ANAT_SUFFIX_CASE.get(suffix.lower(), suffix)
             new_label += "-" + suffix
         if validator.get("task") and validator["task"] != "None":
             new_label += "_task-" + validator["task"]

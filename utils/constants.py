@@ -88,11 +88,13 @@ ACQ_PARAMS_FALLBACK = {
     "file.info.SequenceName": ("file.info.PulseSequenceName",),
 }
 ALLOWED_DATATYPES = ("func", "anat", "dwi", "fmap", "asl")
-# Map lowercase anat datatype_suffix from parse_series_spec to proper BIDS case.
+# Map anat datatype_suffix from parse_series_spec (lowercased) to its BIDS suffix.
 ANAT_SUFFIX_CASE = {
     "t1w": "T1w",
     "t2w": "T2w",
     "flair": "FLAIR",
+    # T2star is deprecated in BIDS
+    "t2star": "T2starw",
 }
 FMAP_SUFFIXES = (
     "gre",
