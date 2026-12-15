@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 
 _NIFTI_DERIV_RE = re.compile(r"(?:_ph|_e[2-9]|_imaginary|_real|_magnitude[2-9])\.nii")
-_NIFTI_ECHO_RE = re.compile(r"_e\d+\.nii")
+_NIFTI_ECHO_RE = re.compile(r"_e\d+(_ph)?\.nii")
 _MSV_RE = re.compile(r"(?i)msv(\d+)")
 _DIR_RE = re.compile(r"(?i)(?<![A-Za-z])(AP|PA|LR|RL)(?![A-Za-z])")
 
@@ -394,7 +394,8 @@ def _reproin_filter(row: pd.Series) -> str:
     # Utilize acq label if already in reproin format. Otherwise, create a reproin label
     label_re = re.sub(r"_\d$", "", label_lower)
     label_ignore = label + "_ignore-BIDS"
-    # Phase images of complex-valued BOLD (e.g. for NORDIC); only magnitude is used
+    # Phase images of complex-valued BOLD (e.g. for NORDIC) are labeled part-phase, and
+    # add_part labels their magnitude part-mag
     is_phase = isinstance(row.get("ImageType"), list) and "P" in row["ImageType"]
     # 2D T1ws (e.g. t1_fld2d) are told apart from the 3D T1w (MPRAGE)
     features = row["file.classification.Features"]
@@ -457,8 +458,6 @@ def _reproin_filter(row: pd.Series) -> str:
         if validator["datatype"] == "dwi" and label_re.endswith(DWI_SUFFIXES_IGNORE):
             return label_ignore
         if validator["datatype"] == "func":
-            if is_phase:
-                return label_ignore
             # Labels like func-bold_resting have no task- entity, so it ends up in "bids"
             task = validator.get("task") or validator.get("bids", "")
             if task and (
@@ -496,6 +495,8 @@ def _reproin_filter(row: pd.Series) -> str:
                 new_label += "_acq-" + acq
         if validator["datatype"] in ("func", "dwi", "fmap"):
             new_label = _add_dir(new_label, label)
+        if is_phase and validator["datatype"] == "func":
+            new_label += "_part-phase"
         if new_label == "anat-T1w":
             return t1w
         return _add_2d(new_label, is_2d)
@@ -551,13 +552,12 @@ def _reproin_filter(row: pd.Series) -> str:
         elif (
             intent
             and "Functional" in intent
-            and not is_phase
             # CMRR spin-echo EPI is a distortion fieldmap, not BOLD
             and not str(row["file.info.PulseSequenceDetails"]).endswith("mbep2d_se")
             and label_lower
             and ("rest" in label_lower or "rsfmri" in label_lower)
         ):
-            return _add_dir("func_task-rest", label)
+            return _add_dir("func_task-rest", label) + ("_part-phase" if is_phase else "")
         elif intent and "Fieldmap" in intent:
             return _add_dir("fmap", label)
         elif not intent and not measurement and "sbref" in label_lower:
@@ -1231,6 +1231,32 @@ def add_run(df: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([run_df, skip_df])
 
 
+def add_part(df: pd.DataFrame) -> pd.DataFrame:
+    """Labels BOLD acquisitions part-mag if they have part-phase partners, before add_sbref
+    so their SBRefs get it too. Partners are paired by run number, so each label must
+    have as many phase runs as magnitude runs."""
+    df = df.copy()
+    is_phase = df["reproin"].str.contains("_part-phase")
+    if not is_phase.any():
+        return df
+    is_bold = df["reproin"].str.startswith("func") & ~df[
+        "file.info.SeriesDescription"
+    ].str.contains("sbref", case=False)
+    base = df["reproin"].str.replace(r"_part-phase|_run-\d+", "", regex=True)
+    is_mag = is_bold & ~is_phase & base.isin(base[is_phase])
+    n_runs = lambda mask: base[mask].value_counts().sort_index()
+    if not n_runs(is_phase).equals(n_runs(is_mag)):
+        err_msg = "Subject %s has BOLD phase runs that can't be paired with magnitude: %s" % (
+            df["subject.label"].iloc[0],
+            df.loc[is_phase, "acquisition.label"].tolist(),
+        )
+        log.error(err_msg)
+        df.loc[:, "error"] = err_msg
+        return df
+    df.loc[is_mag, "reproin"] += "_part-mag"
+    return df
+
+
 def add_sbref(df: pd.DataFrame()):
     df = df.copy()
     sbref_df = df[df["file.info.SeriesDescription"].str.contains("sbref", case=False)]
@@ -1239,6 +1265,7 @@ def add_sbref(df: pd.DataFrame()):
         func_dwi = df[df["reproin"].str.startswith(("func", "dwi"))]
         func_dwi = func_dwi[
             ~func_dwi["file.info.SeriesDescription"].str.contains("sbref", case=False)
+            & ~func_dwi["reproin"].str.contains("_part-phase")
         ]
 
         if (~func_dwi["acq_datetime"].isna()).all() and (

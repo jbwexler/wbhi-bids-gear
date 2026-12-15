@@ -18,6 +18,7 @@ from utils.reproin import (
     check_anat_presence,
     reproin_filter,
     add_sbref,
+    add_part,
     add_fmap,
     add_run,
     add_rec,
@@ -247,6 +248,11 @@ def classify(file_df: pd.DataFrame) -> pd.DataFrame:
     acq_df = (
         acq_df.groupby(["session.id", "reproin"])[acq_df.columns]
         .apply(add_run)
+        .reset_index(drop=True)
+    )
+    acq_df = (
+        acq_df.groupby("session.id")[acq_df.columns]
+        .apply(add_part)
         .reset_index(drop=True)
     )
     acq_df = (
