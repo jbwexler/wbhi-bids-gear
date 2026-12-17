@@ -273,8 +273,9 @@ def _log_reasons(acq_df: pd.DataFrame, masks: dict, msg: str, max_examples: int)
 def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFrame:
     """Adds _ignore-BIDS to derived acquisitions (DERIVED in ImageType), 2D and PD anats
     and ASL/perfusion, spectroscopy, phase-contrast flow (RETRO in ImageType), QSM, SWI,
-    TOF angio and neuromelanin acquisitions, which aren't supported yet, and
-    removes subjects with any other acquisitions without an acquisition time. Logs the
+    TOF angio and neuromelanin acquisitions, which aren't supported yet. Clears the
+    times of sessions where any other acquisition lacks one, so they're ordered by
+    SeriesNumber, and removes subjects lacking both. Logs the
     number of subjects for each combination of reasons, with up to max_examples
     examples."""
     acq_df = acq_df.copy()
@@ -325,16 +326,28 @@ def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFr
     is_unsupported = pd.concat(unsupported, axis=1).any(axis=1)
     acq_df.loc[is_unsupported, "reproin"] += "_ignore-BIDS"
 
+    # Some sites' data arrive with times stripped. Sessions missing any are ordered by
+    # SeriesNumber instead, which needs every acquisition to have one
     no_time = acq_df["acq_datetime"].isna() & is_kept & ~is_unsupported
+    no_order = no_time & acq_df["file.info.SeriesNumber"].isna()
     _log_reasons(
         acq_df,
-        {"no acquisition time": no_time},
-        "%d subjects have acquisitions without an acquisition time and will be "
-        "skipped:\n%s",
+        {"no acquisition time or series number": no_order},
+        "%d subjects have acquisitions without an acquisition time or series number "
+        "and will be skipped:\n%s",
         max_examples,
     )
-    no_time_subjects = acq_df.loc[no_time, "subject.label"]
-    return acq_df[~acq_df["subject.label"].isin(no_time_subjects)]
+    no_order_subjects = acq_df.loc[no_order, "subject.label"]
+    acq_df = acq_df[~acq_df["subject.label"].isin(no_order_subjects)]
+    by_series = acq_df["session.id"].isin(acq_df.loc[no_time, "session.id"])
+    if by_series.any():
+        log.info(
+            "Ordering these subjects' sessions by SeriesNumber, since they have "
+            "acquisitions without an acquisition time: %s"
+            % sorted(acq_df.loc[by_series, "subject.label"].unique())
+        )
+    acq_df.loc[by_series, "acq_datetime"] = pd.NaT
+    return acq_df
 
 
 def check_anat_presence(file_df: pd.DataFrame) -> pd.DataFrame:
@@ -640,7 +653,7 @@ def classify_fmap_acq(image_type_list: list) -> str:
 
 def get_runs(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    run_df = df.sort_values(by="acq_datetime")
+    run_df = df.sort_values(by=["acq_datetime", "file.info.SeriesNumber"])
     n_digits = max(2, len(str(run_df.shape[0])))
     padded_list = [str(n).zfill(n_digits) for n in range(1, run_df.shape[0] + 1)]
     run_df.insert(run_df.shape[1], "run", padded_list)
@@ -669,8 +682,8 @@ def _same_geometry(a, b) -> bool:
 
 
 def _closest_in_time(times: dict, acq_datetime) -> list:
-    """Returns the fieldmap groups with an acquisition nearest to acq_datetime, or
-    none if times are unknown."""
+    """Returns the fieldmap groups with an acquisition nearest to acq_datetime (or
+    series number), or none if times are unknown."""
     gaps = {name: (t - acq_datetime).abs().min() for name, t in times.items()}
     gaps = {name: gap for name, gap in gaps.items() if pd.notna(gap)}
     if not gaps:
@@ -697,7 +710,10 @@ def match_fmaps(df: pd.DataFrame, fmap_df: pd.DataFrame) -> pd.DataFrame:
         for name, group in grouped
     }
     geos = {name: _geometry(group.iloc[0]) for name, group in grouped}
-    times = {name: group["acq_datetime"] for name, group in grouped}
+    # Sessions without times are ordered by SeriesNumber
+    has_times = df["acq_datetime"].notna().all()
+    order = "acq_datetime" if has_times else "file.info.SeriesNumber"
+    times = {name: group[order] for name, group in grouped}
 
     datatype_acqs = {"func": "bold", "dwi": "dwi", "asl": "asl"}
     targets = df[
@@ -717,7 +733,7 @@ def match_fmaps(df: pd.DataFrame, fmap_df: pd.DataFrame) -> pd.DataFrame:
         )
         candidates = next(tier for tier in tiers if tier)
         closest = _closest_in_time(
-            {n: times[n] for n in candidates}, row["acq_datetime"]
+            {n: times[n] for n in candidates}, row[order]
         )
         for name in closest or candidates:
             kept_for[name].add(acq)
@@ -734,10 +750,18 @@ def match_fmaps(df: pd.DataFrame, fmap_df: pd.DataFrame) -> pd.DataFrame:
     return fmap_df
 
 
-def timestamp_group(df: pd.DataFrame, delta: timedelta) -> pd.DataFrame:
-    """Groups rows in a dataframe that fall within a time delta. Returns a df with
+def timestamp_group(
+    df: pd.DataFrame, delta: timedelta, series_gap: int
+) -> pd.DataFrame:
+    """Groups rows in a dataframe that fall within a time delta, or, in sessions
+    without times, whose SeriesNumbers are at most series_gap apart. Returns a df with
     added 'time_diff' and 'group' columns"""
     df = df.copy()
+    if df["acq_datetime"].isna().any():
+        df = df.sort_values(by="file.info.SeriesNumber")
+        df["time_diff"] = pd.NaT
+        df["group"] = (df["file.info.SeriesNumber"].diff() > series_gap).cumsum()
+        return df
     df = df.sort_values(by="acq_datetime")
     df["time_diff"] = df["acq_datetime"].diff().fillna(pd.Timedelta(seconds=0))
     df["group"] = (df["time_diff"] > delta).cumsum()
@@ -866,8 +890,10 @@ def add_fmap(df: pd.DataFrame()):
     # e.g. a GRE fieldmap acquired right after them
     is_dwi = fmap_df["fmap_file_type"] == "diffusion"
     fmap_df = pd.concat(
-        timestamp_group(g, FMAP_DELTA) for _, g in fmap_df.groupby(is_dwi)
-    ).sort_values("acq_datetime")
+        # A PhysioLog series can come between a pair's series
+        timestamp_group(g, FMAP_DELTA, series_gap=2)
+        for _, g in fmap_df.groupby(is_dwi)
+    ).sort_values(["acq_datetime", "file.info.SeriesNumber"])
     fmap_df["group"] = fmap_df["group"].astype(str) + is_dwi.map(
         {True: "_dwi", False: ""}
     )
@@ -1030,7 +1056,7 @@ def add_rec(df: pd.DataFrame) -> pd.DataFrame:
 
     rec_df = (
         rec_df.groupby("reproin")[rec_df.columns]
-        .apply(lambda x: timestamp_group(x, REC_DELTA))
+        .apply(lambda x: timestamp_group(x, REC_DELTA, series_gap=1))
         .reset_index(drop=True)
     )
 
@@ -1039,6 +1065,11 @@ def add_rec(df: pd.DataFrame) -> pd.DataFrame:
     # Note: need to handle ASL/Angio (eg sub-G5GRGM)
     for i, group in rec_df.groupby(["reproin", "group"]):
         if len(group) == 1:
+            continue
+        # Grouped by SeriesNumber, since times are missing. Recons differ in ImageType,
+        # so identical ones are separate scans, e.g. runs acquired back to back
+        same_type = group["ImageType"].astype(str).nunique() == 1
+        if group["acq_datetime"].isna().all() and same_type:
             continue
 
         reproin = group["reproin"].iloc[0]
