@@ -3,6 +3,8 @@
 from datetime import timedelta
 
 WAIT_TIMEOUT = 3600 * 2
+# Times a failed curate-bids job is resubmitted
+BIDS_RETRIES = 3
 SBREF_DELTA = timedelta(seconds=40)
 FMAP_DELTA = timedelta(seconds=95)
 REC_DELTA = timedelta(minutes=1)

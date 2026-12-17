@@ -27,7 +27,7 @@ from utils.reproin import (
     rm_acq_labels,
 )
 from utils.flywheel import create_view_df, send_email, run_gear, mv_session
-from utils.constants import WAIT_TIMEOUT, DATAVIEW_COLUMNS
+from utils.constants import WAIT_TIMEOUT, BIDS_RETRIES, DATAVIEW_COLUMNS
 
 pip.main(["install", "--upgrade", "git+https://github.com/poldracklab/wbhi-utils.git"])
 from wbhiutils.constants import (  # noqa: E402
@@ -430,10 +430,15 @@ def main():
     job_ids = submit_bids_jobs(file_df["subject.id"].unique())
     jobs = wait_for_jobs(job_ids)
 
-    # curate-bids jobs often fail intermittently and complete on a second try
-    failed = [job for job in jobs if job.state == "failed"]
-    if failed:
-        log.info("Retrying %d failed curate-bids jobs." % len(failed))
+    # curate-bids jobs often fail intermittently and complete on a later try
+    for attempt in range(1, BIDS_RETRIES + 1):
+        failed = [job for job in jobs if job.state == "failed"]
+        if not failed:
+            break
+        log.info(
+            "Retrying %d failed curate-bids jobs (attempt %d of %d)."
+            % (len(failed), attempt, BIDS_RETRIES)
+        )
         retried = wait_for_jobs(submit_bids_jobs([job.parents.subject for job in failed]))
         jobs = [job for job in jobs if job.state != "failed"] + retried
     tag_and_email(jobs)
