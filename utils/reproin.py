@@ -271,8 +271,8 @@ def _log_reasons(acq_df: pd.DataFrame, masks: dict, msg: str, max_examples: int)
 
 
 def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFrame:
-    """Adds _ignore-BIDS to derived acquisitions (DERIVED in ImageType), 2D anats and
-    ASL/perfusion, spectroscopy, phase-contrast flow (RETRO in ImageType), QSM, SWI,
+    """Adds _ignore-BIDS to derived acquisitions (DERIVED in ImageType), 2D and PD anats
+    and ASL/perfusion, spectroscopy, phase-contrast flow (RETRO in ImageType), QSM, SWI,
     TOF angio and neuromelanin acquisitions, which aren't supported yet, and
     removes subjects with any other acquisitions without an acquisition time. Logs the
     number of subjects for each combination of reasons, with up to max_examples
@@ -312,6 +312,7 @@ def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFr
         "2D anat": acq_df["reproin"].str.startswith("anat-", na=False)
         & ~acq_df["reproin"].str.contains("_acq-hippocampus", na=False)
         & acq_df.apply(_is_2d, axis=1),
+        "proton density": acq_df["reproin"].str.startswith("anat-PD", na=False),
     }
     unsupported = {t: mask & is_kept for t, mask in unsupported.items()}
     _log_reasons(
