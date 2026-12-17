@@ -46,6 +46,7 @@ DATAVIEW_COLUMNS = {
     "file.info.ImageOrientationPatientDICOM": list,
     "file.info.header.dicom.SeriesDescription": str,
     "file.info.header.dicom.ImageType": list,
+    "file.info.header.dicom.MRAcquisitionType": str,
     "file.classification.Intent": list,
     "file.classification.Measurement": list,
     "file.classification.Features": list,

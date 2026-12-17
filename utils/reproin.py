@@ -111,7 +111,12 @@ def build_acq_df(file_df: pd.DataFrame) -> pd.DataFrame:
     acq_df = pd.concat([canonical_niftis, no_nifti_rows])
 
     # Backfill fields that only exist on dicom
-    for field in ("AcquisitionTime", "AcquisitionDate", "AcquisitionDateTime"):
+    for field in (
+        "AcquisitionTime",
+        "AcquisitionDate",
+        "AcquisitionDateTime",
+        "MRAcquisitionType",
+    ):
         col = f"file.info.header.dicom.{field}"
         acq_df[col] = acq_df.index.map(dicom_rows[col])
 
@@ -266,7 +271,7 @@ def _log_reasons(acq_df: pd.DataFrame, masks: dict, msg: str, max_examples: int)
 
 
 def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFrame:
-    """Adds _ignore-BIDS to derived acquisitions (DERIVED in ImageType) and to
+    """Adds _ignore-BIDS to derived acquisitions (DERIVED in ImageType), 2D anats and
     ASL/perfusion, spectroscopy, phase-contrast flow (RETRO in ImageType), QSM, SWI,
     TOF angio and neuromelanin acquisitions, which aren't supported yet, and
     removes subjects with any other acquisitions without an acquisition time. Logs the
@@ -303,6 +308,10 @@ def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFr
         "neuromelanin": label_has("neuromelanin|t1_tse_lc"),
         # Breathing-challenge task BOLD, despite rsfMRI labels
         "breathhold/hypercapnia task": label_has("breathhold|hypercapnia"),
+        # 2D anats aren't kept, except the high-res hippocampal T2w
+        "2D anat": acq_df["reproin"].str.startswith("anat-", na=False)
+        & ~acq_df["reproin"].str.contains("_acq-hippocampus", na=False)
+        & acq_df.apply(_is_2d, axis=1),
     }
     unsupported = {t: mask & is_kept for t, mask in unsupported.items()}
     _log_reasons(
@@ -378,6 +387,15 @@ def _is_axial(iop) -> bool:
     return np.abs(np.cross(iop[:3], iop[3:])).argmax() == 2
 
 
+def _is_2d(row: pd.Series) -> bool:
+    """From the DICOM MRAcquisitionType tag, falling back to the classifier's feature"""
+    mr_type = row.get("file.info.header.dicom.MRAcquisitionType")
+    if isinstance(mr_type, str) and mr_type:
+        return mr_type.upper() == "2D"
+    features = row["file.classification.Features"]
+    return isinstance(features, list) and "2D" in features
+
+
 def _add_2d(label: str, is_2d: bool) -> str:
     # 2D T2ws and FLAIRs, like 2D T1ws, are told apart from 3D ones
     if is_2d and label in ("anat-T2w", "anat-FLAIR"):
@@ -399,7 +417,7 @@ def _reproin_filter(row: pd.Series) -> str:
     is_phase = isinstance(row.get("ImageType"), list) and "P" in row["ImageType"]
     # 2D T1ws (e.g. t1_fld2d) are told apart from the 3D T1w (MPRAGE)
     features = row["file.classification.Features"]
-    is_2d = isinstance(features, list) and "2D" in features
+    is_2d = _is_2d(row)
     t1w = "anat-T1w_acq-2D" if is_2d else "anat-T1w"
     # Faster, angled copy of a site's mprage_sag_NS_g2
     if "mprage_sag_ns_g3_perp" in label_lower:
