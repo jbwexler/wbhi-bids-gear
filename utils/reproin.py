@@ -201,6 +201,11 @@ def check_nifti_presence(acq_df: pd.DataFrame) -> pd.DataFrame:
     return acq_df
 
 
+def _is_multi_echo(files: list) -> bool:
+    names = [f["name"] for f in files]
+    return len(names) > 1 and all(_NIFTI_ECHO_RE.search(n) for n in names)
+
+
 def check_nifti_count(acq_df: pd.DataFrame) -> pd.DataFrame:
     """Sets error for subjects with any acquisitions containing more than one nifti,
     unless the acquisition's reproin ends with _ignore-BIDS. func and fmap acquisitions
@@ -208,11 +213,11 @@ def check_nifti_count(acq_df: pd.DataFrame) -> pd.DataFrame:
     which ignores extra recon/echo acquisitions."""
     acq_df = acq_df.copy()
 
-    names = acq_df["nifti_files"].apply(lambda files: [f["name"] for f in files])
-    all_echoes = names.apply(lambda n: all(_NIFTI_ECHO_RE.search(x) for x in n))
+    n_files = acq_df["nifti_files"].apply(len)
+    all_echoes = acq_df["nifti_files"].apply(_is_multi_echo)
     allows_echoes = acq_df["reproin"].str.match("func|fmap", na=False)
     multi_df = acq_df[
-        (names.apply(len) > 1)
+        (n_files > 1)
         & ~(allows_echoes & all_echoes)
         & ~acq_df["reproin"].str.endswith("_ignore-BIDS", na=False)
     ]
@@ -273,11 +278,10 @@ def _log_reasons(acq_df: pd.DataFrame, masks: dict, msg: str, max_examples: int)
 def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFrame:
     """Adds _ignore-BIDS to derived acquisitions (DERIVED in ImageType), 2D and PD anats
     and ASL/perfusion, spectroscopy, phase-contrast flow (RETRO in ImageType), QSM, SWI,
-    TOF angio and neuromelanin acquisitions, which aren't supported yet. Clears the
-    times of sessions where any other acquisition lacks one, so they're ordered by
-    SeriesNumber, and removes subjects lacking both. Logs the
-    number of subjects for each combination of reasons, with up to max_examples
-    examples."""
+    multi-echo GRE, TOF angio and neuromelanin acquisitions, which aren't supported yet.
+    Clears the times of sessions where any other acquisition lacks one, so they're
+    ordered by SeriesNumber, and removes subjects lacking both. Logs the number of
+    subjects for each combination of reasons, with up to max_examples examples."""
     acq_df = acq_df.copy()
 
     def has_class(field, value):
@@ -314,6 +318,10 @@ def ignore_unsupported(acq_df: pd.DataFrame, max_examples: int = 3) -> pd.DataFr
         & ~acq_df["reproin"].str.contains("_acq-hippocampus", na=False)
         & acq_df.apply(_is_2d, axis=1),
         "proton density": acq_df["reproin"].str.startswith("anat-PD", na=False),
+        # T2*/QSM source, which the classifier sometimes calls T1 or T2
+        "multi-echo GRE": acq_df["reproin"].str.startswith("anat-", na=False)
+        & acq_df["file.info.ScanningSequence"].eq("GR")
+        & acq_df["nifti_files"].apply(_is_multi_echo),
     }
     unsupported = {t: mask & is_kept for t, mask in unsupported.items()}
     _log_reasons(
@@ -567,10 +575,11 @@ def _reproin_filter(row: pd.Series) -> str:
                         return _add_2d("anat-T2w", is_2d)
                 elif "Diffusion" in measurement:
                     if not label_re.endswith(DWI_SUFFIXES_IGNORE):
-                        # Siemens' clinical 12-direction DTI, told apart from
-                        # research DWI in the same session
-                        if "mddw_12" in label_lower:
-                            return _add_dir("dwi_acq-12dir", label)
+                        # Siemens' clinical DTI (MDDW), labeled by direction count
+                        # to tell it apart from research DWI in the same session
+                        mddw = re.search(r"mddw_(\d+)", label_lower)
+                        if mddw:
+                            return _add_dir("dwi_acq-%sdir" % mddw[1], label)
                         # CLARiTI's full multi-shell scan and its shorter
                         # reverse-PE half
                         part = re.search(r"multishell.*_(full|half)(_|$)", label_lower)
