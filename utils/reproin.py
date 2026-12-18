@@ -558,6 +558,12 @@ def _reproin_filter(row: pd.Series) -> str:
             return _add_dir("fmap", label)
         elif measurement and "Perfusion" in measurement:
             return "asl"
+        # Reduced-FOV (ZOOMit) DWI variants, and their reverse-PE b0 maps (named HF...)
+        elif "zoomit" in label_lower and not label_re.endswith(DWI_SUFFIXES_IGNORE):
+            variant = re.sub(r"[^a-z0-9]", "", label_lower.split("zoomit")[1])
+            if "hf" in variant and "b0" in variant:
+                return "fmap-epi_acq-zoomit%s_dir-HF" % variant
+            return "dwi_acq-zoomit" + variant
         elif intent and "Structural" in intent:
             # Some FLAIRs (e.g. CLARiTI's) are classified as T2 without the FLAIR feature
             if (features and "FLAIR" in features) or re.search(
